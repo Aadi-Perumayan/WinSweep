@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WinSweep.Core/WinSweep.Core.csproj" />
+    <Project Path="src/WinSweep.ViewModels/WinSweep.ViewModels.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WinSweep.Core.Tests/WinSweep.Core.Tests.csproj" />
+  </Folder>
+</Solution>
