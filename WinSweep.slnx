@@ -6,4 +6,8 @@
   <Folder Name="/tests/">
     <Project Path="tests/WinSweep.Core.Tests/WinSweep.Core.Tests.csproj" />
   </Folder>
+  <Project Path="src/WinSweep.App/WinSweep.App.csproj" Id="31d4d5d3-0163-4188-b29a-27e1df7e6615">
+    <Platform Project="x64" />
+    <Deploy />
+  </Project>
 </Solution>
