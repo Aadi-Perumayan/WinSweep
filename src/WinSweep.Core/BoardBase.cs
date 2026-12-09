@@ -24,6 +24,9 @@ public abstract class BoardBase : IBoard
     /// <summary>Safety valve so a flood fill on an infinite board can never hang.</summary>
     protected virtual int MaxRevealPerMove => int.MaxValue;
 
+    /// <summary>All non-hidden cells. Used when saving.</summary>
+    protected IEnumerable<KeyValuePair<Coord, CellState>> StoredStates => _states;
+
     private bool IsOver => Status is GameStatus.Won or GameStatus.Lost;
 
     public CellState GetState(Coord c) =>
@@ -41,6 +44,26 @@ public abstract class BoardBase : IBoard
     }
 
     public int AdjacentMines(Coord c) => Neighbors(c).Count(IsMine);
+
+    /// <summary>Replaces the whole state (used when resuming a saved game). Undo history is cleared.</summary>
+    protected void LoadState(IEnumerable<KeyValuePair<Coord, CellState>> states, GameStatus status, Coord? hitMine)
+    {
+        _states.Clear();
+        _undo.Clear();
+        FlagCount = 0;
+        RevealedCount = 0;
+
+        foreach (var (c, s) in states)
+        {
+            if (s == CellState.Hidden || !InBounds(c)) continue;
+            _states[c] = s;
+            if (s == CellState.Flagged) FlagCount++;
+            else RevealedCount++;
+        }
+
+        Status = status;
+        HitMine = hitMine;
+    }
 
     // ---- Player actions ----
 

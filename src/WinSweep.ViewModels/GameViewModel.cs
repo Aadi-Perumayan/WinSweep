@@ -19,14 +19,16 @@ public sealed partial class GameViewModel : ObservableObject
     [ObservableProperty] private bool _canUndo;
     [ObservableProperty] private bool _isFlagMode;
     [ObservableProperty] private string _counterText = "";
+    [ObservableProperty] private string _winMessage = "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ElapsedText))]
     private TimeSpan _elapsed;
 
-    public string ElapsedText => Elapsed.TotalHours >= 1
-        ? Elapsed.ToString(@"h\:mm\:ss")
-        : Elapsed.ToString(@"mm\:ss");
+    public string ElapsedText => FormatTime(Elapsed);
+
+    /// <summary>Standard-mode best times in seconds, keyed by difficulty name.</summary>
+    public Dictionary<string, double> BestTimes { get; } = new();
 
     /// <summary>Raised after any change to the board. The renderer redraws or animates from it.</summary>
     public event Action<MoveResult>? Changed;
@@ -37,6 +39,10 @@ public sealed partial class GameViewModel : ObservableObject
         Refresh();
     }
 
+    public static string FormatTime(TimeSpan t) => t.TotalHours >= 1
+        ? t.ToString(@"h\:mm\:ss")
+        : t.ToString(@"mm\:ss");
+
     // ---- Game lifecycle ----
 
     public void NewGame(GameMode mode, Difficulty difficulty, int? seed = null)
@@ -45,6 +51,7 @@ public sealed partial class GameViewModel : ObservableObject
         Difficulty = difficulty;
         Board = GameFactory.Create(mode, difficulty, seed);
         IsFlagMode = false;
+        WinMessage = "";
         _running = false;
         _accumulated = TimeSpan.Zero;
         Refresh();
@@ -52,6 +59,46 @@ public sealed partial class GameViewModel : ObservableObject
     }
 
     public void Restart() => NewGame(Mode, Difficulty);
+
+    // ---- Save / resume ----
+
+    /// <summary>The board to save, or null if there is nothing worth saving (not started, over, or Endless).</summary>
+    public BoardSnapshot? CaptureGame() =>
+        Board is FixedBoard fb && Status == GameStatus.Playing ? fb.ToSnapshot() : null;
+
+    /// <summary>Resumes a saved game. Returns false (and changes nothing) if the snapshot is invalid.</summary>
+    public bool Resume(GameMode mode, Difficulty difficulty, BoardSnapshot snapshot, TimeSpan elapsed)
+    {
+        if (difficulty == Difficulty.Endless || snapshot?.MineCells is null) return false;
+
+        FixedBoard board;
+        try
+        {
+            var preset = Presets.Get(difficulty);
+            if (snapshot.Width != preset.Width || snapshot.Height != preset.Height ||
+                snapshot.MineCells.Count != preset.Mines)
+                return false;
+
+            board = FixedBoard.FromSnapshot(snapshot, allowUndo: mode == GameMode.Casual);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+
+        Mode = mode;
+        Difficulty = difficulty;
+        Board = board;
+        IsFlagMode = false;
+        WinMessage = "";
+        _running = false;
+        _accumulated = elapsed;
+        Refresh();
+        Changed?.Invoke(MoveResult.None);
+        return true;
+    }
 
     // ---- Player actions (called by the UI) ----
 
@@ -77,6 +124,7 @@ public sealed partial class GameViewModel : ObservableObject
     public void Undo()
     {
         if (!Board.Undo()) return;
+        WinMessage = "";
         Refresh();
         Changed?.Invoke(MoveResult.None);
     }
@@ -111,8 +159,35 @@ public sealed partial class GameViewModel : ObservableObject
     private void Apply(MoveResult result)
     {
         if (!result.Changed) return;
+
+        var before = Status;
         Refresh();
+        if (before != GameStatus.Won && Status == GameStatus.Won) RecordWin();
         Changed?.Invoke(result);
+    }
+
+    private void RecordWin()
+    {
+        string message = $"You won in {ElapsedText}";
+
+        // Best times are Standard-only.
+        if (Mode == GameMode.Standard && Difficulty != Difficulty.Endless)
+        {
+            string key = Difficulty.ToString();
+            double seconds = Elapsed.TotalSeconds;
+
+            if (!BestTimes.TryGetValue(key, out double old) || seconds < old)
+            {
+                BestTimes[key] = seconds;
+                message += " - new best!";
+            }
+            else
+            {
+                message += $" (best {FormatTime(TimeSpan.FromSeconds(old))})";
+            }
+        }
+
+        WinMessage = message;
     }
 
     private void Refresh()
