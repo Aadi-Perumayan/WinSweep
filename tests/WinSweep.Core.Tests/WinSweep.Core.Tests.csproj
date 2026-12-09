@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\WinSweep.Core\WinSweep.Core.csproj" />
+    <ProjectReference Include="..\..\src\WinSweep.ViewModels\WinSweep.ViewModels.csproj" />
   </ItemGroup>
 
 </Project>

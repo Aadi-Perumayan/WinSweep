@@ -3,12 +3,45 @@
     x:Class="WinSweep.App.MainPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:WinSweep.App"
     Background="Transparent">
 
-    <Grid>
-        <TextBlock x:Name="StatusText"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   FontSize="20" />
+    <Page.KeyboardAccelerators>
+        <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="OnNewAccelerator" />
+        <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndoAccelerator" />
+        <KeyboardAccelerator Key="F" Invoked="OnFlagModeAccelerator" />
+    </Page.KeyboardAccelerators>
+
+    <Grid Padding="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Temporary toolbar. It gets replaced by the floating pill later. -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
+            <ComboBox x:Name="ModeBox" SelectedIndex="0" Width="120">
+                <x:String>Standard</x:String>
+                <x:String>Casual</x:String>
+            </ComboBox>
+            <ComboBox x:Name="DifficultyBox" SelectedIndex="0" Width="140">
+                <x:String>Beginner</x:String>
+                <x:String>Intermediate</x:String>
+                <x:String>Expert</x:String>
+                <x:String>Extreme</x:String>
+                <x:String>Endless</x:String>
+            </ComboBox>
+            <Button Content="New game" Click="OnNewGame" />
+            <Button Content="Undo" Click="OnUndo" IsEnabled="{x:Bind Vm.CanUndo, Mode=OneWay}" />
+            <ToggleButton Content="Flag mode" IsChecked="{x:Bind Vm.IsFlagMode, Mode=TwoWay}" />
+
+            <TextBlock Text="Mines:" VerticalAlignment="Center" Opacity="0.7" />
+            <TextBlock Text="{x:Bind Vm.CounterText, Mode=OneWay}" VerticalAlignment="Center" FontWeight="SemiBold" />
+            <TextBlock Text="Time:" VerticalAlignment="Center" Opacity="0.7" />
+            <TextBlock Text="{x:Bind Vm.ElapsedText, Mode=OneWay}" VerticalAlignment="Center" FontWeight="SemiBold" />
+            <TextBlock x:Name="MessageText" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <local:BoardView x:Name="Board" Grid.Row="1" />
     </Grid>
 </Page>
