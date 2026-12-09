@@ -22,25 +22,6 @@ public sealed class BoardView : UserControl
     private const string FlagGlyph = "\uE7C1";
 
     // Placeholder palette (the Fluent pass will replace this).
-    private static readonly Color HiddenFill  = Color.FromArgb(255, 68, 68, 72);
-    private static readonly Color HoverFill   = Color.FromArgb(255, 86, 86, 92);
-    private static readonly Color RevealFill  = Color.FromArgb(255, 30, 30, 33);
-    private static readonly Color CardFill    = Color.FromArgb(70, 255, 255, 255);
-    private static readonly Color Accent      = Color.FromArgb(255, 96, 205, 255);
-    private static readonly Color Critical    = Color.FromArgb(255, 220, 70, 60);
-    private static readonly Color MineColor   = Color.FromArgb(255, 235, 235, 235);
-    private static readonly Color[] NumberColors =
-    {
-        default,
-        Color.FromArgb(255, 96, 165, 250),  // 1
-        Color.FromArgb(255, 74, 222, 128),  // 2
-        Color.FromArgb(255, 248, 113, 113), // 3
-        Color.FromArgb(255, 167, 139, 250), // 4
-        Color.FromArgb(255, 251, 191, 36),  // 5
-        Color.FromArgb(255, 45, 212, 191),  // 6
-        Color.FromArgb(255, 226, 232, 240), // 7
-        Color.FromArgb(255, 148, 163, 184), // 8
-    };
 
     private readonly CanvasControl _canvas = new();
     private readonly Grid _root = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
@@ -124,109 +105,118 @@ public sealed class BoardView : UserControl
     }
 
     // ---------------- Drawing ----------------
+private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
+{
+    if (_vm is null) return;
+    float w = (float)sender.ActualWidth, h = (float)sender.ActualHeight;
+    if (w < 1f || h < 1f) return;
 
-    private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    var pal = ActualTheme == ElementTheme.Dark ? Palette.Dark : Palette.Light;
+
+    var board = _vm.Board;
+    if (!ReferenceEquals(board, _lastBoard)) { _lastBoard = board; _needsFit = true; }
+    if (_needsFit) { Fit(board, w, h); _needsFit = false; }
+
+    var ds = args.DrawingSession;
+    var fixedBoard = board as FixedBoard;
+
+    // Card behind a fixed-size board.
+    if (fixedBoard is not null)
     {
-        if (_vm is null) return;
-        float w = (float)sender.ActualWidth, h = (float)sender.ActualHeight;
-        if (w < 1f || h < 1f) return;
+        float pad = _cs * 0.25f;
+        float cx = -_origin.X * _cs - pad, cy = -_origin.Y * _cs - pad;
+        float cw = fixedBoard.Width * _cs + 2 * pad, ch = fixedBoard.Height * _cs + 2 * pad;
+        ds.FillRoundedRectangle(cx, cy, cw, ch, 8f, 8f, pal.Card);
+        ds.DrawRoundedRectangle(cx + 0.5f, cy + 0.5f, cw - 1f, ch - 1f, 8f, 8f, pal.Stroke, 1f);
+    }
 
-        var board = _vm.Board;
-        if (!ReferenceEquals(board, _lastBoard)) { _lastBoard = board; _needsFit = true; }
-        if (_needsFit) { Fit(board, w, h); _needsFit = false; }
+    // Visible cell range (inclusive).
+    int x0 = (int)MathF.Floor(_origin.X), y0 = (int)MathF.Floor(_origin.Y);
+    int x1 = (int)MathF.Floor(_origin.X + w / _cs), y1 = (int)MathF.Floor(_origin.Y + h / _cs);
+    if (fixedBoard is not null)
+    {
+        x0 = Math.Max(x0, 0); y0 = Math.Max(y0, 0);
+        x1 = Math.Min(x1, fixedBoard.Width - 1); y1 = Math.Min(y1, fixedBoard.Height - 1);
+    }
+    if (x0 > x1 || y0 > y1) return;
 
-        var ds = args.DrawingSession;
-        var fixedBoard = board as FixedBoard;
+    using var numFmt = new CanvasTextFormat
+    {
+        FontFamily = "Segoe UI Variable Display",
+        FontSize = _cs * 0.55f,
+        FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+        HorizontalAlignment = CanvasHorizontalAlignment.Center,
+        VerticalAlignment = CanvasVerticalAlignment.Center,
+    };
+    using var iconFmt = new CanvasTextFormat
+    {
+        FontFamily = IconFont,
+        FontSize = _cs * 0.5f,
+        HorizontalAlignment = CanvasHorizontalAlignment.Center,
+        VerticalAlignment = CanvasVerticalAlignment.Center,
+    };
 
-        // Card behind a fixed-size board.
-        if (fixedBoard is not null)
+    var status = board.Status;
+    bool over = status is GameStatus.Lost or GameStatus.Won;
+    float half = MathF.Max(1f, _cs * 0.06f) / 2f;
+    float size = _cs - half * 2f;
+    float radius = MathF.Min(4f, _cs * 0.15f);
+
+    for (int y = y0; y <= y1; y++)
+    {
+        for (int x = x0; x <= x1; x++)
         {
-            float pad = _cs * 0.25f;
-            ds.FillRoundedRectangle(
-                -_origin.X * _cs - pad, -_origin.Y * _cs - pad,
-                fixedBoard.Width * _cs + 2 * pad, fixedBoard.Height * _cs + 2 * pad,
-                8f, 8f, CardFill);
-        }
+            var c = new Coord(x, y);
+            float px = (x - _origin.X) * _cs, py = (y - _origin.Y) * _cs;
+            float ix = px + half, iy = py + half;
+            var cell = new Windows.Foundation.Rect(px, py, _cs, _cs);
 
-        // Visible cell range (inclusive).
-        int x0 = (int)MathF.Floor(_origin.X), y0 = (int)MathF.Floor(_origin.Y);
-        int x1 = (int)MathF.Floor(_origin.X + w / _cs), y1 = (int)MathF.Floor(_origin.Y + h / _cs);
-        if (fixedBoard is not null)
-        {
-            x0 = Math.Max(x0, 0); y0 = Math.Max(y0, 0);
-            x1 = Math.Min(x1, fixedBoard.Width - 1); y1 = Math.Min(y1, fixedBoard.Height - 1);
-        }
-        if (x0 > x1 || y0 > y1) return;
-
-        using var numFmt = new CanvasTextFormat
-        {
-            FontFamily = "Segoe UI Variable Display",
-            FontSize = _cs * 0.55f,
-            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-            HorizontalAlignment = CanvasHorizontalAlignment.Center,
-            VerticalAlignment = CanvasVerticalAlignment.Center,
-        };
-        using var iconFmt = new CanvasTextFormat
-        {
-            FontFamily = IconFont,
-            FontSize = _cs * 0.5f,
-            HorizontalAlignment = CanvasHorizontalAlignment.Center,
-            VerticalAlignment = CanvasVerticalAlignment.Center,
-        };
-
-        var status = board.Status;
-        bool over = status is GameStatus.Lost or GameStatus.Won;
-        float half = MathF.Max(1f, _cs * 0.06f) / 2f;
-        float size = _cs - half * 2f;
-        float radius = MathF.Min(4f, _cs * 0.15f);
-
-        for (int y = y0; y <= y1; y++)
-        {
-            for (int x = x0; x <= x1; x++)
+            switch (board.GetState(c))
             {
-                var c = new Coord(x, y);
-                float px = (x - _origin.X) * _cs, py = (y - _origin.Y) * _cs;
-                float ix = px + half, iy = py + half;
-                var cell = new Windows.Foundation.Rect(px, py, _cs, _cs);
+                case CellState.Revealed:
+                    if (board.HitMine == c)
+                    {
+                        ds.FillRoundedRectangle(ix, iy, size, size, radius, radius, pal.Critical);
+                        DrawMine(ds, pal, px, py);
+                    }
+                    else
+                    {
+                        ds.FillRoundedRectangle(ix, iy, size, size, radius, radius, pal.Revealed);
+                        int n = board.AdjacentMines(c);
+                        if (n > 0 && _cs >= 14f)
+                            ds.DrawText(n.ToString(), cell, pal.Numbers[n], numFmt);
+                    }
+                    break;
 
-                switch (board.GetState(c))
-                {
-                    case CellState.Revealed:
-                        if (board.HitMine == c)
-                        {
-                            ds.FillRoundedRectangle(ix, iy, size, size, radius, radius, Critical);
-                            DrawMine(ds, px, py);
-                        }
-                        else
-                        {
-                            ds.FillRoundedRectangle(ix, iy, size, size, radius, radius, RevealFill);
-                            int n = board.AdjacentMines(c);
-                            if (n > 0 && _cs >= 14f)
-                                ds.DrawText(n.ToString(), cell, NumberColors[n], numFmt);
-                        }
-                        break;
+                case CellState.Flagged:
+                    DrawRaisedTile(ds, pal, ix, iy, size, radius, pal.Hidden);
+                    bool wrong = status == GameStatus.Lost && !board.IsMine(c);
+                    ds.DrawText(FlagGlyph, cell, wrong ? pal.Critical : pal.Accent, iconFmt);
+                    break;
 
-                    case CellState.Flagged:
-                        ds.FillRoundedRectangle(ix, iy, size, size, radius, radius, HiddenFill);
-                        bool wrong = status == GameStatus.Lost && !board.IsMine(c);
-                        ds.DrawText(FlagGlyph, cell, wrong ? Critical : Accent, iconFmt);
-                        break;
-
-                    default: // Hidden
-                        bool hot = !over && _hover == c;
-                        ds.FillRoundedRectangle(ix, iy, size, size, radius, radius, hot ? HoverFill : HiddenFill);
-                        if (status == GameStatus.Lost && board.IsMine(c)) DrawMine(ds, px, py);
-                        else if (status == GameStatus.Won && board.IsMine(c))
-                            ds.DrawText(FlagGlyph, cell, Accent, iconFmt);
-                        break;
-                }
+                default: // Hidden
+                    bool hot = !over && _hover == c;
+                    DrawRaisedTile(ds, pal, ix, iy, size, radius, hot ? pal.Hover : pal.Hidden);
+                    if (status == GameStatus.Lost && board.IsMine(c)) DrawMine(ds, pal, px, py);
+                    else if (status == GameStatus.Won && board.IsMine(c))
+                        ds.DrawText(FlagGlyph, cell, pal.Accent, iconFmt);
+                    break;
             }
         }
     }
+}
 
-    private void DrawMine(CanvasDrawingSession ds, float px, float py) =>
-        ds.FillCircle(px + _cs / 2f, py + _cs / 2f, _cs * 0.22f, MineColor);
+private static void DrawRaisedTile(CanvasDrawingSession ds, Palette pal,
+    float x, float y, float size, float radius, Color fill)
+{
+    ds.FillRoundedRectangle(x, y, size, size, radius, radius, fill);
+    ds.DrawRoundedRectangle(x + 0.5f, y + 0.5f, size - 1f, size - 1f, radius, radius, pal.Stroke, 1f);
+}
 
+private void DrawMine(CanvasDrawingSession ds, Palette pal, float px, float py) =>
+    ds.FillCircle(px + _cs / 2f, py + _cs / 2f, _cs * 0.22f, pal.Mine);
+
+    
     // ---------------- Pointer input ----------------
 
     private void OnPressed(object sender, PointerRoutedEventArgs e)

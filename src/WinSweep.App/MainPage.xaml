@@ -18,30 +18,79 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Temporary toolbar. It gets replaced by the floating pill later. -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="0,0,0,8">
-            <ComboBox x:Name="ModeBox" SelectedIndex="0" Width="120">
-                <x:String>Standard</x:String>
-                <x:String>Casual</x:String>
-            </ComboBox>
-            <ComboBox x:Name="DifficultyBox" SelectedIndex="0" Width="140">
-                <x:String>Beginner</x:String>
-                <x:String>Intermediate</x:String>
-                <x:String>Expert</x:String>
-                <x:String>Extreme</x:String>
-                <x:String>Endless</x:String>
-            </ComboBox>
-            <Button Content="New game" Click="OnNewGame" />
-            <Button Content="Undo" Click="OnUndo" IsEnabled="{x:Bind Vm.CanUndo, Mode=OneWay}" />
-            <ToggleButton Content="Flag mode" IsChecked="{x:Bind Vm.IsFlagMode, Mode=TwoWay}" />
+        <!-- Floating HUD pill -->
+        <Border Grid.Row="0"
+                HorizontalAlignment="Center"
+                Padding="14,4"
+                CornerRadius="8"
+                BorderThickness="1"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+            <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
 
-            <TextBlock Text="Mines:" VerticalAlignment="Center" Opacity="0.7" />
-            <TextBlock Text="{x:Bind Vm.CounterText, Mode=OneWay}" VerticalAlignment="Center" FontWeight="SemiBold" />
-            <TextBlock Text="Time:" VerticalAlignment="Center" Opacity="0.7" />
-            <TextBlock Text="{x:Bind Vm.ElapsedText, Mode=OneWay}" VerticalAlignment="Center" FontWeight="SemiBold" />
-            <TextBlock x:Name="MessageText" VerticalAlignment="Center" />
-        </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE7C1;" FontSize="14" />
+                    <TextBlock Text="{x:Bind Vm.CounterText, Mode=OneWay}"
+                               FontFamily="Segoe UI Variable Display" FontWeight="SemiBold"
+                               Typography.NumeralAlignment="Tabular" />
+                </StackPanel>
 
-        <local:BoardView x:Name="Board" Grid.Row="1" />
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <FontIcon Glyph="&#xE916;" FontSize="14" />
+                    <TextBlock Text="{x:Bind Vm.ElapsedText, Mode=OneWay}"
+                               FontFamily="Segoe UI Variable Display" FontWeight="SemiBold"
+                               Typography.NumeralAlignment="Tabular" MinWidth="44" />
+                </StackPanel>
+
+                <TextBlock x:Name="MessageText" VerticalAlignment="Center"
+                           Visibility="Collapsed" Opacity="0.85" />
+
+                <Button Background="Transparent" BorderThickness="0" Padding="8,6"
+                        Click="OnUndo"
+                        Visibility="{x:Bind Vm.CanUndo, Mode=OneWay}"
+                        ToolTipService.ToolTip="Undo (Ctrl+Z)">
+                    <FontIcon Glyph="&#xE7A7;" FontSize="14" />
+                </Button>
+
+                <Button x:Name="SettingsButton" Background="Transparent" BorderThickness="0" Padding="8,6"
+                        ToolTipService.ToolTip="Game settings">
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                    <Button.Flyout>
+                        <Flyout Placement="Bottom">
+                            <StackPanel Spacing="10" Width="280">
+                                <TextBlock Text="Mode" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <RadioButtons x:Name="ModeRadios" SelectedIndex="0" MaxColumns="2">
+                                    <x:String>Standard</x:String>
+                                    <x:String>Casual</x:String>
+                                </RadioButtons>
+
+                                <TextBlock Text="Difficulty" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <RadioButtons x:Name="DifficultyRadios" SelectedIndex="0" MaxColumns="2">
+                                    <x:String>Beginner</x:String>
+                                    <x:String>Intermediate</x:String>
+                                    <x:String>Expert</x:String>
+                                    <x:String>Extreme</x:String>
+                                    <x:String>Endless</x:String>
+                                </RadioButtons>
+
+                                <TextBlock Text="Theme" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <RadioButtons x:Name="ThemeRadios" SelectedIndex="0" MaxColumns="3"
+                                              SelectionChanged="OnThemeChanged">
+                                    <x:String>System</x:String>
+                                    <x:String>Light</x:String>
+                                    <x:String>Dark</x:String>
+                                </RadioButtons>
+
+                                <Button Content="New game" Click="OnNewGame"
+                                        HorizontalAlignment="Stretch"
+                                        Style="{StaticResource AccentButtonStyle}" />
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <local:BoardView x:Name="Board" Grid.Row="1" Margin="0,12,0,0" />
     </Grid>
 </Page>

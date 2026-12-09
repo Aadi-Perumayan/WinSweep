@@ -8,7 +8,6 @@ namespace WinSweep.App;
 
 public sealed partial class MainPage : Page
 {
-    // The page owns the ViewModel. XAML binds to it with {x:Bind Vm.Something}.
     public GameViewModel Vm { get; } = new();
 
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
@@ -31,14 +30,14 @@ public sealed partial class MainPage : Page
 
     private void StartNew()
     {
-        // The combo box order matches the enum order: Standard/Casual and Beginner..Endless.
-        var mode = (GameMode)ModeBox.SelectedIndex;
-        var difficulty = (Difficulty)DifficultyBox.SelectedIndex;
+        // Radio order matches the enum order.
+        var mode = (GameMode)ModeRadios.SelectedIndex;
+        var difficulty = (Difficulty)DifficultyRadios.SelectedIndex;
 
         if (difficulty == Difficulty.Endless && mode == GameMode.Standard)
         {
             mode = GameMode.Casual;                 // Endless is Casual-only
-            ModeBox.SelectedIndex = (int)mode;
+            ModeRadios.SelectedIndex = (int)mode;
         }
 
         Vm.NewGame(mode, difficulty);
@@ -46,17 +45,44 @@ public sealed partial class MainPage : Page
         Board.Focus(FocusState.Programmatic);
     }
 
-    private void UpdateMessage() => MessageText.Text = Vm.Status switch
+    private void UpdateMessage()
     {
-        GameStatus.Won => "You won!",
-        GameStatus.Lost => Vm.CanUndo ? "Boom. Ctrl+Z to undo" : "Game over. Ctrl+N for a new game",
-        _ => "",
-    };
+        string text = Vm.Status switch
+        {
+            GameStatus.Won  => "You won!",
+            GameStatus.Lost => Vm.CanUndo ? "Boom. Ctrl+Z to undo" : "Game over. Ctrl+N for a new game",
+            _ => "",
+        };
+        MessageText.Text = text;
+        MessageText.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
 
-    private void OnNewGame(object sender, RoutedEventArgs e) => StartNew();
-    private void OnUndo(object sender, RoutedEventArgs e) { Vm.Undo(); Board.Focus(FocusState.Programmatic); }
+    private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // Set the theme on the window's root element so Mica and the title bar follow it too.
+        if (XamlRoot?.Content is not FrameworkElement root) return;
+        root.RequestedTheme = ThemeRadios.SelectedIndex switch
+        {
+            1 => ElementTheme.Light,
+            2 => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
+    }
+
+    private void OnNewGame(object sender, RoutedEventArgs e)
+    {
+        SettingsButton.Flyout?.Hide();
+        StartNew();
+    }
+
+    private void OnUndo(object sender, RoutedEventArgs e)
+    {
+        Vm.Undo();
+        UpdateMessage();
+        Board.Focus(FocusState.Programmatic);
+    }
 
     private void OnNewAccelerator(KeyboardAccelerator s, KeyboardAcceleratorInvokedEventArgs a) { StartNew(); a.Handled = true; }
-    private void OnUndoAccelerator(KeyboardAccelerator s, KeyboardAcceleratorInvokedEventArgs a) { Vm.Undo(); a.Handled = true; }
+    private void OnUndoAccelerator(KeyboardAccelerator s, KeyboardAcceleratorInvokedEventArgs a) { Vm.Undo(); UpdateMessage(); a.Handled = true; }
     private void OnFlagModeAccelerator(KeyboardAccelerator s, KeyboardAcceleratorInvokedEventArgs a) { Vm.ToggleFlagMode(); a.Handled = true; }
 }
