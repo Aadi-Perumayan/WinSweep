@@ -55,6 +55,10 @@ public sealed class BoardView : UserControl
     private bool _moved, _spaceHeld, _spaceUsed;
     private Coord? _hover;
 
+    // Keyboard cursor (arrow-key play)
+    private Coord? _kbd;
+    private bool _kbdActive;   // true after an arrow key, false again once the mouse moves or clicks
+
     // Pan inertia state
     private Vector2 _vel, _velPos;
     private double _lastMoveT, _lastFrameT;
@@ -82,6 +86,7 @@ public sealed class BoardView : UserControl
         Content = _root;
         IsTabStop = true;
         UseSystemFocusVisuals = false;
+        XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Disabled; // arrows belong to the board
 
         _canvas.Draw += OnDraw;
         _root.PointerPressed += OnPressed;
@@ -91,9 +96,12 @@ public sealed class BoardView : UserControl
         _root.PointerCaptureLost += (_, _) => CancelGesture();
         _root.PointerExited += (_, _) => { _hover = null; _canvas.Invalidate(); };
         _root.PointerWheelChanged += OnWheel;
+
         KeyDown += OnKeyDown;
         KeyUp += OnKeyUp;
-        LostFocus += (_, _) => _spaceHeld = false;
+        GotFocus += (_, _) => _canvas.Invalidate();
+        LostFocus += (_, _) => { _spaceHeld = false; _canvas.Invalidate(); };
+        ActualThemeChanged += (_, _) => _canvas.Invalidate();   // repaint with the new palette
         Unloaded += (_, _) => StopLoop();
     }
 
@@ -117,7 +125,9 @@ public sealed class BoardView : UserControl
         vm.Changed += OnVmChanged;
         _canvas.Invalidate();
     }
-
+    /// <summary>Centre of a cell in this control's own coordinates (DIPs). Used to start the loss ripple at the mine you hit.</summary>
+    public Windows.Foundation.Point CellCenter(Coord c) =>
+        new((c.X + 0.5 - _origin.X) * _cs, (c.Y + 0.5 - _origin.Y) * _cs);
     private void CancelGesture()
     {
         _gesture = Gesture.None;
@@ -138,6 +148,8 @@ public sealed class BoardView : UserControl
         _endEnd = double.NegativeInfinity;
         _inertia = false;
         _vel = default;
+        _kbd = null;
+        _kbdActive = false;
         return true;
     }
 
@@ -322,6 +334,68 @@ public sealed class BoardView : UserControl
         _origin.Y = Math.Clamp(_origin.Y, 1f - vh, fb.Height - 1f);
     }
 
+    /// <summary>Zooms by a factor, keeping the board point under screen position p fixed.</summary>
+    private void ZoomBy(float factor, Vector2 p)
+    {
+        float newCs = Math.Clamp(_cs * factor, MinCell, MaxCell);
+        Vector2 worldUnderPoint = _origin + p / _cs;
+        _cs = newCs;
+        _origin = worldUnderPoint - p / _cs;
+        ClampOrigin();
+        _canvas.Invalidate();
+    }
+
+    // ---------------- Keyboard cursor helpers ----------------
+
+    private Coord ClampToBoard(Coord c)
+    {
+        if (_vm?.Board is FixedBoard fb)
+            return new Coord(Math.Clamp(c.X, 0, fb.Width - 1), Math.Clamp(c.Y, 0, fb.Height - 1));
+        return c;
+    }
+
+    private bool IsInView(Coord c, float w, float h) =>
+        c.X + 1 > _origin.X && c.X < _origin.X + w / _cs &&
+        c.Y + 1 > _origin.Y && c.Y < _origin.Y + h / _cs;
+
+    /// <summary>
+    /// Makes sure the keyboard cursor exists and is on screen.
+    /// Returns true if a usable cursor was already there; otherwise it places one
+    /// (under the mouse if the mouse is over the board, else at the middle of the view) and returns false.
+    /// </summary>
+    private bool EnsureCursor()
+    {
+        float w = (float)_canvas.ActualWidth, h = (float)_canvas.ActualHeight;
+        if (_kbd is { } k && IsInView(k, w, h)) return true;
+
+        Coord start = _hover is { } hv && ClampToBoard(hv) == hv && IsInView(hv, w, h)
+            ? hv
+            : CellAt(new Vector2(w / 2f, h / 2f));
+        _kbd = ClampToBoard(start);
+        return false;
+    }
+
+    private void MoveCursor(int dx, int dy)
+    {
+        if (_kbd is not { } k) return;
+        k = ClampToBoard(new Coord(k.X + dx, k.Y + dy));
+        _kbd = k;
+
+        // Scroll just enough to keep the cursor on screen (with a margin on the infinite board).
+        float vw = (float)_canvas.ActualWidth / _cs, vh = (float)_canvas.ActualHeight / _cs;
+        bool endless = _vm?.Board is not FixedBoard;
+        float mx = endless ? Math.Min(2f, vw / 2f - 1f) : 0f;
+        float my = endless ? Math.Min(2f, vh / 2f - 1f) : 0f;
+        if (mx < 0f) mx = 0f;
+        if (my < 0f) my = 0f;
+
+        if (k.X < _origin.X + mx) _origin.X = k.X - mx;
+        else if (k.X + 1 > _origin.X + vw - mx) _origin.X = k.X + 1 - vw + mx;
+        if (k.Y < _origin.Y + my) _origin.Y = k.Y - my;
+        else if (k.Y + 1 > _origin.Y + vh - my) _origin.Y = k.Y + 1 - vh + my;
+        ClampOrigin();
+    }
+
     // ---------------- Drawing ----------------
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
@@ -362,6 +436,9 @@ public sealed class BoardView : UserControl
         float pulse = _endKind == EndKind.Loss
             ? (float)Math.Clamp((now - _endStart) / PulseMs, 0.0, 1.0)
             : 1f;
+
+        // The cell that gets the "hover lift": the keyboard cursor while using the keyboard, else the mouse cell.
+        Coord? liftCell = _kbdActive ? _kbd : _hover;
 
         // Press preview: while left/middle is held (and not dragged), show what the click will touch.
         //  - on a revealed number: its hidden neighbours look pressed (the chord preview)
@@ -404,18 +481,14 @@ public sealed class BoardView : UserControl
                                 skin.DrawHitMine(ds, pal, g, pulse);
                                 break;
                             }
-
                             float e = 1f;
                             if (_reveals.TryGetValue(c, out double rs))
                                 e = Ease((float)((now - rs) / RevealMs));
-
                             skin.DrawRevealed(ds, pal, g, e);
-
                             int n = board.AdjacentMines(c);
                             if (n > 0 && e > 0f) skin.DrawNumber(ds, pal, g, n, e);
                             break;
                         }
-
                         case CellState.Flagged:
                         {
                             var joins = Joins.None;
@@ -433,10 +506,9 @@ public sealed class BoardView : UserControl
                             skin.DrawFlag(ds, pal, g, flagColor, fs, fa);
                             break;
                         }
-
                         default: // Hidden
                         {
-                            bool hot = !over && _hover == c;
+                            bool hot = !over && liftCell == c;
                             bool isMine = over && board.IsMine(c);   // IsMine is only meaningful once mines exist
                             var fill = hot ? pal.Hover : pal.Hidden;
 
@@ -480,6 +552,15 @@ public sealed class BoardView : UserControl
             skin.EndFrame();
         }
 
+        // Keyboard cursor: an accent outline, shown only while arrow keys are in use and the board has focus.
+        if (_kbdActive && _kbd is { } kc && FocusState != FocusState.Unfocused && IsInView(kc, w, h))
+        {
+            float kx = (kc.X - _origin.X) * _cs, ky = (kc.Y - _origin.Y) * _cs;
+            float inset = MathF.Max(1f, _cs * 0.04f);
+            ds.DrawRoundedRectangle(kx + inset, ky + inset, _cs - 2f * inset, _cs - 2f * inset,
+                4f, 4f, pal.Accent, 2f);
+        }
+
         // Expanding ring around the mine that was hit. Drawn last so neighbours don't cover it.
         if (status == GameStatus.Lost && _endKind == EndKind.Loss && pulse < 1f && hit is { } hm)
         {
@@ -494,7 +575,9 @@ public sealed class BoardView : UserControl
     private void OnPressed(object sender, PointerRoutedEventArgs e)
     {
         StopInertia();   // grabbing the board stops a glide
+        _kbdActive = false;
         if (_gesture != Gesture.None) return;
+
         var pt = e.GetCurrentPoint(_root);
         Focus(FocusState.Pointer);
 
@@ -521,10 +604,13 @@ public sealed class BoardView : UserControl
     private void OnMoved(object sender, PointerRoutedEventArgs e)
     {
         var p = ToVec(e.GetCurrentPoint(_root).Position);
+        if (p != _lastPos) _kbdActive = false;   // the mouse takes over from the keyboard
+
         var cell = CellAt(p);
         if (_hover != cell) { _hover = cell; _canvas.Invalidate(); }
 
-        if (_gesture == Gesture.None) return;
+        if (_gesture == Gesture.None) { _lastPos = p; return; }
+
         if (!_moved && Vector2.Distance(p, _downPos) > DragThreshold)
         {
             _moved = true;
@@ -580,34 +666,102 @@ public sealed class BoardView : UserControl
     {
         StopInertia();
         var pt = e.GetCurrentPoint(_root);
-        var p = ToVec(pt.Position);
-        float newCs = Math.Clamp(_cs * MathF.Pow(1.1f, pt.Properties.MouseWheelDelta / 120f), MinCell, MaxCell);
-        Vector2 worldUnderCursor = _origin + p / _cs;
-        _cs = newCs;
-        _origin = worldUnderCursor - p / _cs;   // keeps the same cell under the cursor
-        ClampOrigin();
-        _canvas.Invalidate();
+        ZoomBy(MathF.Pow(1.1f, pt.Properties.MouseWheelDelta / 120f), ToVec(pt.Position));
         e.Handled = true;
     }
 
     // ---------------- Keyboard ----------------
 
+    private static bool IsDown(VirtualKey key) =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    /// <summary>The cell a keyboard action applies to: the keyboard cursor, or the mouse cell if the mouse was used last.</summary>
+    private Coord? KeyTarget => _kbdActive ? _kbd : _hover;
+
+    private void ActAt(Coord c, Action<Coord> action)
+    {
+        _pending = c;
+        try { action(c); }
+        finally { _pending = null; }
+    }
+
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Space) return;
-        if (!_spaceHeld) { _spaceHeld = true; _spaceUsed = false; }
-        e.Handled = true;
+        if (_vm is null) return;
+
+        // Leave Ctrl/Alt shortcuts (Ctrl+N, Ctrl+Z ...) to the page.
+        if (IsDown(VirtualKey.Control) || IsDown(VirtualKey.Menu)) return;
+
+        float w = (float)_canvas.ActualWidth, h = (float)_canvas.ActualHeight;
+
+        switch (e.Key)
+        {
+            case VirtualKey.Left:
+            case VirtualKey.Right:
+            case VirtualKey.Up:
+            case VirtualKey.Down:
+            {
+                StopInertia();
+                int dx = e.Key == VirtualKey.Left ? -1 : e.Key == VirtualKey.Right ? 1 : 0;
+                int dy = e.Key == VirtualKey.Up ? -1 : e.Key == VirtualKey.Down ? 1 : 0;
+                // The first press only shows the cursor; later presses move it.
+                if (EnsureCursor()) MoveCursor(dx, dy);
+                _kbdActive = true;
+                _canvas.Invalidate();
+                e.Handled = true;
+                break;
+            }
+
+            case VirtualKey.Enter:
+            {
+                bool had = EnsureCursor();
+                _kbdActive = true;
+                if (had && _kbd is { } c) ActAt(c, _vm.Primary);
+                _canvas.Invalidate();
+                e.Handled = true;
+                break;
+            }
+
+            case VirtualKey.Space:
+                if (!_spaceHeld) { _spaceHeld = true; _spaceUsed = false; }
+                e.Handled = true;
+                break;
+
+            case VirtualKey.F:
+                _vm.ToggleFlagMode();
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Add:
+            case (VirtualKey)187:   // '=' / '+' on the main keyboard
+                ZoomBy(1.15f, new Vector2(w / 2f, h / 2f));
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Subtract:
+            case (VirtualKey)189:   // '-' on the main keyboard
+                ZoomBy(1f / 1.15f, new Vector2(w / 2f, h / 2f));
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Home:
+                StopInertia();
+                Fit(_vm.Board, w, h);
+                _canvas.Invalidate();
+                e.Handled = true;
+                break;
+        }
     }
 
     private void OnKeyUp(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Space) return;
-        if (_spaceHeld && !_spaceUsed && _vm is not null && _hover is { } c)
-        {
-            _pending = c;
-            try { _vm.Smart(c); }
-            finally { _pending = null; }
-        }
+
+        // A tap of Space (no Space+drag in between) = smart action (chord or flag) at the target cell.
+        if (_spaceHeld && !_spaceUsed && _vm is not null && KeyTarget is { } c)
+            ActAt(c, _vm.Smart);
+
         _spaceHeld = false;
         e.Handled = true;
     }

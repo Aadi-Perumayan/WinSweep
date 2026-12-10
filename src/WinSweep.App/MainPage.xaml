@@ -4,93 +4,215 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:WinSweep.App"
+    xmlns:vm="using:WinSweep.ViewModels"
     Background="Transparent">
 
     <Page.KeyboardAccelerators>
         <KeyboardAccelerator Key="N" Modifiers="Control" Invoked="OnNewAccelerator" />
         <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="OnUndoAccelerator" />
-        <KeyboardAccelerator Key="F" Invoked="OnFlagModeAccelerator" />
     </Page.KeyboardAccelerators>
 
-    <Grid Padding="12">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+    <Grid>
+        <!-- ===== Main content ===== -->
+        <Grid Padding="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-        <!-- Floating HUD pill -->
-        <Border Grid.Row="0"
-                HorizontalAlignment="Center"
-                Padding="14,4"
-                CornerRadius="8"
-                BorderThickness="1"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
-            <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+            <!-- Floating HUD pill. The grid is what the win animation scales and shakes. -->
+            <Grid x:Name="Pill" Grid.Row="0"
+                  HorizontalAlignment="Center"
+                  RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform>
+                    <CompositeTransform x:Name="PillTransform" />
+                </Grid.RenderTransform>
 
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <FontIcon Glyph="&#xE7C1;" FontSize="14" />
-                    <TextBlock Text="{x:Bind Vm.CounterText, Mode=OneWay}"
-                               FontFamily="Segoe UI Variable Display" FontWeight="SemiBold"
-                               Typography.NumeralAlignment="Tabular" />
-                </StackPanel>
+                <!-- End-of-game popup, shown under the pill -->
+                <FlyoutBase.AttachedFlyout>
+                    <Flyout Placement="Bottom">
+                        <StackPanel Spacing="10" Width="300">
+                            <TextBlock x:Name="EndTitle" Text="Game over"
+                                       Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="EndDetail" TextWrapping="Wrap" Opacity="0.85" />
 
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <FontIcon Glyph="&#xE916;" FontSize="14" />
-                    <TextBlock Text="{x:Bind Vm.ElapsedText, Mode=OneWay}"
-                               FontFamily="Segoe UI Variable Display" FontWeight="SemiBold"
-                               Typography.NumeralAlignment="Tabular" MinWidth="44" />
-                </StackPanel>
-
-                <TextBlock x:Name="MessageText" VerticalAlignment="Center"
-                           Visibility="Collapsed" Opacity="0.85" />
-
-                <Button Background="Transparent" BorderThickness="0" Padding="8,6"
-                        Click="OnUndo"
-                        Visibility="{x:Bind Vm.CanUndo, Mode=OneWay}"
-                        ToolTipService.ToolTip="Undo (Ctrl+Z)">
-                    <FontIcon Glyph="&#xE7A7;" FontSize="14" />
-                </Button>
-
-                <Button x:Name="SettingsButton" Background="Transparent" BorderThickness="0" Padding="8,6"
-                        ToolTipService.ToolTip="Game settings">
-                    <FontIcon Glyph="&#xE713;" FontSize="14" />
-                    <Button.Flyout>
-                        <Flyout Placement="Bottom">
-                            <StackPanel Spacing="10" Width="280">
-                                <TextBlock Text="Mode" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <RadioButtons x:Name="ModeRadios" SelectedIndex="0" MaxColumns="2">
-                                    <x:String>Standard</x:String>
-                                    <x:String>Casual</x:String>
-                                </RadioButtons>
-
-                                <TextBlock Text="Difficulty" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <RadioButtons x:Name="DifficultyRadios" SelectedIndex="0" MaxColumns="2">
-                                    <x:String>Beginner</x:String>
-                                    <x:String>Intermediate</x:String>
-                                    <x:String>Expert</x:String>
-                                    <x:String>Extreme</x:String>
-                                    <x:String>Endless</x:String>
-                                </RadioButtons>
-
-                                <TextBlock Text="Theme" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <RadioButtons x:Name="ThemeRadios" SelectedIndex="0" MaxColumns="3"
-                                              SelectionChanged="OnThemeChanged">
-                                    <x:String>System</x:String>
-                                    <x:String>Light</x:String>
-                                    <x:String>Dark</x:String>
-                                </RadioButtons>
-
-                                <Button Content="New game" Click="OnNewGame"
-                                        HorizontalAlignment="Stretch"
-                                        Style="{StaticResource AccentButtonStyle}" />
+                            <StackPanel x:Name="NamePanel" Spacing="6" Visibility="Collapsed">
+                                <TextBlock Text="Name on the scoreboard" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NameBox" Grid.Column="0" MaxLength="16"
+                                             PlaceholderText="Your name"
+                                             AutomationProperties.Name="Player name" />
+                                    <Button x:Name="SaveNameButton" Grid.Column="1" Content="Save"
+                                            AutomationProperties.Name="Save name" />
+                                </Grid>
                             </StackPanel>
-                        </Flyout>
-                    </Button.Flyout>
-                </Button>
-            </StackPanel>
-        </Border>
 
-        <local:BoardView x:Name="Board" Grid.Row="1" Margin="0,12,0,0" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="EndNewGameButton" Content="New game"
+                                        Style="{StaticResource AccentButtonStyle}" />
+                                <Button x:Name="EndUndoButton" Content="Undo" Visibility="Collapsed" />
+                                <Button x:Name="EndScoresButton" Content="Best times" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Flyout>
+                </FlyoutBase.AttachedFlyout>
+
+                <!-- Back plate -->
+                <Border CornerRadius="8" BorderThickness="1"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" />
+
+                <!-- Golden flash used by the win animation -->
+                <Border x:Name="PillGlow" CornerRadius="8" Background="#FFC83D"
+                        Opacity="0" IsHitTestVisible="False" />
+
+                <!-- Content -->
+                <StackPanel Orientation="Horizontal" Spacing="16" Margin="14,4" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE7C1;" FontSize="14" />
+                        <TextBlock Text="{x:Bind Vm.CounterText, Mode=OneWay}"
+                                   FontFamily="Segoe UI Variable Display" FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE916;" FontSize="14" />
+                        <TextBlock Text="{x:Bind Vm.ElapsedText, Mode=OneWay}"
+                                   FontFamily="Segoe UI Variable Display" FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular" MinWidth="44" />
+                    </StackPanel>
+
+                    <TextBlock x:Name="MessageText" VerticalAlignment="Center"
+                               Visibility="Collapsed" Opacity="0.85" />
+
+                    <Button Background="Transparent" BorderThickness="0" Padding="8,6"
+                            Click="OnUndo"
+                            Visibility="{x:Bind Vm.CanUndo, Mode=OneWay}"
+                            AutomationProperties.Name="Undo"
+                            ToolTipService.ToolTip="Undo (Ctrl+Z)">
+                        <FontIcon Glyph="&#xE7A7;" FontSize="14" />
+                    </Button>
+
+                    <!-- Best times -->
+                    <Button x:Name="ScoresButton" Background="Transparent" BorderThickness="0" Padding="8,6"
+                            AutomationProperties.Name="Best times">
+                        <FontIcon Glyph="&#xE734;" FontSize="14" />
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="F3" />
+                        </Button.KeyboardAccelerators>
+                        <Button.Flyout>
+                            <Flyout Placement="Bottom">
+                                <StackPanel Spacing="10" Width="330">
+                                    <TextBlock Text="Best times" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <ComboBox x:Name="ScoreDiffBox" HorizontalAlignment="Stretch" SelectedIndex="0"
+                                              AutomationProperties.Name="Difficulty">
+                                        <x:String>Beginner</x:String>
+                                        <x:String>Intermediate</x:String>
+                                        <x:String>Expert</x:String>
+                                        <x:String>Extreme</x:String>
+                                    </ComboBox>
+                                    <TextBlock x:Name="NoScoresText" Text="No times yet. Win a Standard game!"
+                                               Opacity="0.7" Visibility="Collapsed" />
+                                    <ListView x:Name="ScoreList" MaxHeight="360" SelectionMode="None"
+                                              IsItemClickEnabled="False">
+                                        <ListView.ItemContainerStyle>
+                                            <Style TargetType="ListViewItem">
+                                                <Setter Property="MinHeight" Value="32" />
+                                                <Setter Property="Padding" Value="8,0" />
+                                            </Style>
+                                        </ListView.ItemContainerStyle>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:ScoreRow">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="28" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{x:Bind Rank}" Opacity="0.6" />
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="2" Text="{x:Bind TimeText}"
+                                                               FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                                    <TextBlock Grid.Column="3" Text="{x:Bind DateText}" Opacity="0.55"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               VerticalAlignment="Center" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+
+                    <!-- Settings -->
+                    <Button x:Name="SettingsButton" Background="Transparent" BorderThickness="0" Padding="8,6"
+                            AutomationProperties.Name="Game settings"
+                            ToolTipService.ToolTip="Game settings">
+                        <FontIcon Glyph="&#xE713;" FontSize="14" />
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="F2" />
+                        </Button.KeyboardAccelerators>
+                        <Button.Flyout>
+                            <Flyout Placement="Bottom">
+                                <StackPanel Spacing="10" Width="280">
+                                    <TextBlock Text="Mode" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <RadioButtons x:Name="ModeRadios" SelectedIndex="0" MaxColumns="2">
+                                        <x:String>Standard</x:String>
+                                        <x:String>Casual</x:String>
+                                    </RadioButtons>
+
+                                    <TextBlock Text="Difficulty" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <RadioButtons x:Name="DifficultyRadios" SelectedIndex="0" MaxColumns="2">
+                                        <x:String>Beginner</x:String>
+                                        <x:String>Intermediate</x:String>
+                                        <x:String>Expert</x:String>
+                                        <x:String>Extreme</x:String>
+                                        <x:String>Endless</x:String>
+                                    </RadioButtons>
+
+                                    <TextBlock Text="Theme" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <RadioButtons x:Name="ThemeRadios" SelectedIndex="0" MaxColumns="3"
+                                                  SelectionChanged="OnThemeChanged">
+                                        <x:String>System</x:String>
+                                        <x:String>Light</x:String>
+                                        <x:String>Dark</x:String>
+                                    </RadioButtons>
+
+                                    <TextBlock Text="Look" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <RadioButtons x:Name="LookRadios" SelectedIndex="0" MaxColumns="3"
+                                                  SelectionChanged="OnLookChanged">
+                                        <x:String>Win 11</x:String>
+                                        <x:String>Win 10</x:String>
+                                        <x:String>Flat</x:String>
+                                    </RadioButtons>
+
+                                    <Button Content="New game" Click="OnNewGame"
+                                            HorizontalAlignment="Stretch"
+                                            Style="{StaticResource AccentButtonStyle}" />
+
+                                    <TextBlock TextWrapping="Wrap" Opacity="0.65"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Text="Arrows move, Enter digs, Space flags or chords, F toggles flag mode, + / - zoom, Home re-fits. F2 settings, F3 best times, Ctrl+N new game, Ctrl+Z undo." />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <local:BoardView x:Name="Board" Grid.Row="1" Margin="0,12,0,0" />
+        </Grid>
+
+        <!-- ===== Effects layer: sits over everything and never takes clicks ===== -->
+        <Grid x:Name="FxLayer" IsHitTestVisible="False">
+            <Border x:Name="LossWash" Background="#E5484D" Opacity="0" />
+            <Canvas x:Name="RippleCanvas" />
+        </Grid>
     </Grid>
 </Page>
