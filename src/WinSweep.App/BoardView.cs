@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
-using Microsoft.Graphics.Canvas.Geometry;
-using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -14,15 +12,17 @@ using Windows.UI;
 using Windows.UI.ViewManagement;
 using WinSweep.Core;
 using WinSweep.ViewModels;
+using static WinSweep.App.Fx;
 
 namespace WinSweep.App;
 
-/// <summary>Draws the board on one Win2D canvas and turns mouse/keyboard input into ViewModel calls.</summary>
+/// <summary>
+/// Draws the board on one Win2D canvas and turns mouse/keyboard input into ViewModel calls.
+/// What things look like is delegated to an <see cref="ISkin"/>.
+/// </summary>
 public sealed class BoardView : UserControl
 {
     private const float MinCell = 12f, MaxCell = 96f, DragThreshold = 5f;
-    private const string IconFont = "Segoe Fluent Icons";
-    private const string FlagGlyph = "\uE7C1";
 
     // ---- Animation timings (milliseconds) ----
     private const double RevealMs = 180, FlagMs = 160;
@@ -42,6 +42,7 @@ public sealed class BoardView : UserControl
     private GameViewModel? _vm;
     private IBoard? _lastBoard;
     private bool _needsFit;
+    private ISkin _skin = new Win11Skin();
 
     // Camera
     private Vector2 _origin;   // board cell shown at the top-left corner
@@ -94,6 +95,17 @@ public sealed class BoardView : UserControl
         KeyUp += OnKeyUp;
         LostFocus += (_, _) => _spaceHeld = false;
         Unloaded += (_, _) => StopLoop();
+    }
+
+    /// <summary>The current look. Changing it redraws immediately.</summary>
+    public ISkin Skin
+    {
+        get => _skin;
+        set
+        {
+            _skin = value ?? new Win11Skin();
+            _canvas.Invalidate();
+        }
     }
 
     public void Attach(GameViewModel vm)
@@ -260,14 +272,6 @@ public sealed class BoardView : UserControl
         return Math.Sqrt(dx * dx + dy * dy);
     }
 
-    /// <summary>Decelerating ease-out, close to Fluent's "decelerate" curve. Input is clamped to 0..1.</summary>
-    private static float Ease(float t)
-    {
-        t = Math.Clamp(t, 0f, 1f);
-        float u = 1f - t;
-        return 1f - u * u * u;
-    }
-
     /// <summary>Scale 0.82 -> 1.06 -> 1.0 plus a quick fade-in. t is 0..1.</summary>
     private static void Spring(float t, out float scale, out float alpha)
     {
@@ -284,17 +288,6 @@ public sealed class BoardView : UserControl
         if (_endKind == EndKind.None) return 1f;   // game was already over when first drawn
         double delay = baseMs + Math.Min(Dist(c, _endOrigin) * perCellMs, maxDelayMs);
         return (float)Math.Clamp((now - _endStart - delay) / durMs, 0.0, 1.0);
-    }
-
-    private static Color Alpha(Color c, float a) =>
-        Color.FromArgb((byte)(c.A * Math.Clamp(a, 0f, 1f)), c.R, c.G, c.B);
-
-    private static Color Mix(Color a, Color b, float t)
-    {
-        t = Math.Clamp(t, 0f, 1f);
-        return Color.FromArgb(
-            (byte)(a.A + (b.A - a.A) * t), (byte)(a.R + (b.R - a.R) * t),
-            (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
     }
 
     // ---------------- Camera helpers ----------------
@@ -346,16 +339,12 @@ public sealed class BoardView : UserControl
         double now = Now;
         var ds = args.DrawingSession;
         var fixedBoard = board as FixedBoard;
+        var skin = _skin;
 
-        // Card behind a fixed-size board.
+        // Panel behind a fixed-size board.
         if (fixedBoard is not null)
-        {
-            float pad = _cs * 0.25f;
-            float cx = -_origin.X * _cs - pad, cy = -_origin.Y * _cs - pad;
-            float cw = fixedBoard.Width * _cs + 2 * pad, ch = fixedBoard.Height * _cs + 2 * pad;
-            ds.FillRoundedRectangle(cx, cy, cw, ch, 8f, 8f, pal.Card);
-            ds.DrawRoundedRectangle(cx + 0.5f, cy + 0.5f, cw - 1f, ch - 1f, 8f, 8f, pal.Stroke, 1f);
-        }
+            skin.DrawBoardCard(ds, pal, -_origin.X * _cs, -_origin.Y * _cs,
+                fixedBoard.Width * _cs, fixedBoard.Height * _cs, _cs);
 
         // Visible cell range (inclusive).
         int x0 = (int)MathF.Floor(_origin.X), y0 = (int)MathF.Floor(_origin.Y);
@@ -366,22 +355,6 @@ public sealed class BoardView : UserControl
             x1 = Math.Min(x1, fixedBoard.Width - 1); y1 = Math.Min(y1, fixedBoard.Height - 1);
         }
         if (x0 > x1 || y0 > y1) return;
-
-        using var numFmt = new CanvasTextFormat
-        {
-            FontFamily = "Segoe UI Variable Display",
-            FontSize = _cs * 0.55f,
-            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-            HorizontalAlignment = CanvasHorizontalAlignment.Center,
-            VerticalAlignment = CanvasVerticalAlignment.Center,
-        };
-        using var iconFmt = new CanvasTextFormat
-        {
-            FontFamily = IconFont,
-            FontSize = _cs * 0.5f,
-            HorizontalAlignment = CanvasHorizontalAlignment.Center,
-            VerticalAlignment = CanvasVerticalAlignment.Center,
-        };
 
         var status = board.Status;
         bool over = status is GameStatus.Lost or GameStatus.Won;
@@ -412,121 +385,99 @@ public sealed class BoardView : UserControl
             return board.GetState(new Coord(nx, ny)) == CellState.Flagged;
         }
 
-        float half = MathF.Max(1f, _cs * 0.06f) / 2f;
-        float size = _cs - half * 2f;
-        float radius = MathF.Min(4f, _cs * 0.15f);
-
-        for (int y = y0; y <= y1; y++)
+        skin.BeginFrame(_cs);
+        try
         {
-            for (int x = x0; x <= x1; x++)
+            for (int y = y0; y <= y1; y++)
             {
-                var c = new Coord(x, y);
-                float px = (x - _origin.X) * _cs, py = (y - _origin.Y) * _cs;
-                float ix = px + half, iy = py + half;
-                var cell = new Windows.Foundation.Rect(px, py, _cs, _cs);
-
-                switch (board.GetState(c))
+                for (int x = x0; x <= x1; x++)
                 {
-                    case CellState.Revealed:
+                    var c = new Coord(x, y);
+                    var g = new CellGeom((x - _origin.X) * _cs, (y - _origin.Y) * _cs, _cs);
+
+                    switch (board.GetState(c))
                     {
-                        if (hit == c)
+                        case CellState.Revealed:
                         {
-                            DrawHitMine(ds, pal, px, py, ix, iy, size, radius, pulse);
+                            if (hit == c)
+                            {
+                                skin.DrawHitMine(ds, pal, g, pulse);
+                                break;
+                            }
+
+                            float e = 1f;
+                            if (_reveals.TryGetValue(c, out double rs))
+                                e = Ease((float)((now - rs) / RevealMs));
+
+                            skin.DrawRevealed(ds, pal, g, e);
+
+                            int n = board.AdjacentMines(c);
+                            if (n > 0 && e > 0f) skin.DrawNumber(ds, pal, g, n, e);
                             break;
                         }
 
-                        // Reveal animation: the raised tile stays underneath while the
-                        // recessed cell grows and fades in on top of it.
-                        float e = 1f;
-                        if (_reveals.TryGetValue(c, out double rs))
-                            e = Ease((float)((now - rs) / RevealMs));
-
-                        if (e < 1f)
+                        case CellState.Flagged:
                         {
-                            DrawRaisedTile(ds, pal, ix, iy, size, radius, pal.Hidden);
-                            if (e > 0f)
+                            var joins = Joins.None;
+                            if (IsFlag(x - 1, y)) joins |= Joins.Left;
+                            if (IsFlag(x + 1, y)) joins |= Joins.Right;
+                            if (IsFlag(x, y - 1)) joins |= Joins.Up;
+                            if (IsFlag(x, y + 1)) joins |= Joins.Down;
+                            skin.DrawHidden(ds, pal, g, pal.Hidden, joins);
+
+                            bool wrong = status == GameStatus.Lost && !board.IsMine(c);
+                            var flagColor = wrong ? pal.Critical : pal.Accent;
+                            float fs = 1f, fa = 1f;
+                            if (_flags.TryGetValue(c, out double fst))
+                                Spring((float)((now - fst) / FlagMs), out fs, out fa);
+                            skin.DrawFlag(ds, pal, g, flagColor, fs, fa);
+                            break;
+                        }
+
+                        default: // Hidden
+                        {
+                            bool hot = !over && _hover == c;
+                            bool isMine = over && board.IsMine(c);   // IsMine is only meaningful once mines exist
+                            var fill = hot ? pal.Hover : pal.Hidden;
+
+                            bool pressed = hasPress &&
+                                (chordPress ? (Math.Abs(x - pressX) <= 1 && Math.Abs(y - pressY) <= 1)
+                                            : (x == pressX && y == pressY));
+                            if (pressed) fill = Mix(pal.Hidden, pal.Revealed, 0.6f);
+
+                            float wp = 0f;
+                            if (status == GameStatus.Won && isMine)
                             {
-                                float inset = size * 0.25f * (1f - e);
-                                ds.FillRoundedRectangle(ix + inset, iy + inset, size - 2f * inset, size - 2f * inset,
-                                    radius, radius, Alpha(pal.Revealed, e));
+                                wp = EndT(c, now, WinBaseMs, WinPerCellMs, WinMaxDelayMs, WinDurMs);
+                                if (wp > 0f)
+                                    fill = Mix(pal.Hidden, pal.Accent, 0.12f * wp + 0.30f * MathF.Sin(MathF.PI * wp));
                             }
-                        }
-                        else
-                        {
-                            ds.FillRoundedRectangle(ix, iy, size, size, radius, radius, pal.Revealed);
-                        }
 
-                        int n = board.AdjacentMines(c);
-                        if (n > 0 && e > 0f && _cs >= 14f)
-                            ds.DrawText(n.ToString(), cell, Alpha(pal.Numbers[n], e), numFmt);
-                        break;
-                    }
+                            skin.DrawHidden(ds, pal, g, fill, Joins.None);
 
-                    case CellState.Flagged:
-                    {
-                        // Flags that touch another flag square off the corners facing it,
-                        // so a cluster reads as one group.
-                        bool fl = IsFlag(x - 1, y), fr = IsFlag(x + 1, y);
-                        bool fu = IsFlag(x, y - 1), fd = IsFlag(x, y + 1);
-                        if (!(fl || fr || fu || fd))
-                        {
-                            DrawRaisedTile(ds, pal, ix, iy, size, radius, pal.Hidden);
-                        }
-                        else
-                        {
-                            DrawRaisedTileCorners(ds, pal, ix, iy, size,
-                                (fl || fu) ? 0f : radius, (fr || fu) ? 0f : radius,
-                                (fr || fd) ? 0f : radius, (fl || fd) ? 0f : radius, pal.Hidden);
-                        }
-
-                        bool wrong = status == GameStatus.Lost && !board.IsMine(c);
-                        var flagColor = wrong ? pal.Critical : pal.Accent;
-                        float fs = 1f, fa = 1f;
-                        if (_flags.TryGetValue(c, out double fst))
-                            Spring((float)((now - fst) / FlagMs), out fs, out fa);
-                        DrawTextScaled(ds, FlagGlyph, cell, Alpha(flagColor, fa), iconFmt, fs);
-                        break;
-                    }
-
-                    default: // Hidden
-                    {
-                        bool hot = !over && _hover == c;
-                        bool isMine = over && board.IsMine(c);   // IsMine is only meaningful once mines exist
-                        var fill = hot ? pal.Hover : pal.Hidden;
-
-                        bool pressed = hasPress &&
-                            (chordPress ? (Math.Abs(x - pressX) <= 1 && Math.Abs(y - pressY) <= 1)
-                                        : (x == pressX && y == pressY));
-                        if (pressed) fill = Mix(pal.Hidden, pal.Revealed, 0.6f);
-
-                        float wp = 0f;
-                        if (status == GameStatus.Won && isMine)
-                        {
-                            wp = EndT(c, now, WinBaseMs, WinPerCellMs, WinMaxDelayMs, WinDurMs);
-                            if (wp > 0f)
-                                fill = Mix(pal.Hidden, pal.Accent, 0.12f * wp + 0.30f * MathF.Sin(MathF.PI * wp));
-                        }
-
-                        DrawRaisedTile(ds, pal, ix, iy, size, radius, fill);
-
-                        if (status == GameStatus.Lost && isMine)
-                        {
-                            float p = EndT(c, now, LossBaseMs, LossPerCellMs, LossMaxDelayMs, LossDurMs);
-                            if (p > 0f)
+                            if (status == GameStatus.Lost && isMine)
                             {
-                                float k = Ease(p);
-                                DrawMine(ds, pal, px, py, k, 0.6f + 0.4f * k);
+                                float p = EndT(c, now, LossBaseMs, LossPerCellMs, LossMaxDelayMs, LossDurMs);
+                                if (p > 0f)
+                                {
+                                    float k = Ease(p);
+                                    skin.DrawMine(ds, pal, g, k, 0.6f + 0.4f * k);
+                                }
                             }
+                            else if (wp > 0f)
+                            {
+                                Spring(wp, out float ws, out float wa);
+                                skin.DrawFlag(ds, pal, g, pal.Accent, ws, wa);
+                            }
+                            break;
                         }
-                        else if (wp > 0f)
-                        {
-                            Spring(wp, out float ws, out float wa);
-                            DrawTextScaled(ds, FlagGlyph, cell, Alpha(pal.Accent, wa), iconFmt, ws);
-                        }
-                        break;
                     }
                 }
             }
+        }
+        finally
+        {
+            skin.EndFrame();
         }
 
         // Expanding ring around the mine that was hit. Drawn last so neighbours don't cover it.
@@ -536,74 +487,6 @@ public sealed class BoardView : UserControl
             float rr = _cs * (0.35f + 0.65f * Ease(pulse));
             ds.DrawCircle(cx, cy, rr, Alpha(pal.Critical, 0.55f * (1f - pulse)), 2f);
         }
-    }
-
-    private static void DrawRaisedTile(CanvasDrawingSession ds, Palette pal,
-        float x, float y, float size, float radius, Color fill)
-    {
-        ds.FillRoundedRectangle(x, y, size, size, radius, radius, fill);
-        ds.DrawRoundedRectangle(x + 0.5f, y + 0.5f, size - 1f, size - 1f, radius, radius, pal.Stroke, 1f);
-    }
-
-    /// <summary>Raised tile with an independent radius per corner (used to merge flag clusters).</summary>
-    private static void DrawRaisedTileCorners(CanvasDrawingSession ds, Palette pal,
-        float x, float y, float size, float tl, float tr, float br, float bl, Color fill)
-    {
-        using (var body = TilePath(ds, x, y, size, tl, tr, br, bl))
-            ds.FillGeometry(body, fill);
-        using (var edge = TilePath(ds, x + 0.5f, y + 0.5f, size - 1f,
-                   MathF.Max(0f, tl - 0.5f), MathF.Max(0f, tr - 0.5f),
-                   MathF.Max(0f, br - 0.5f), MathF.Max(0f, bl - 0.5f)))
-            ds.DrawGeometry(edge, pal.Stroke, 1f);
-    }
-
-    private static CanvasGeometry TilePath(ICanvasResourceCreator rc, float x, float y, float s,
-        float tl, float tr, float br, float bl)
-    {
-        var pb = new CanvasPathBuilder(rc);
-        pb.BeginFigure(x + tl, y);
-        pb.AddLine(x + s - tr, y);
-        if (tr > 0f) pb.AddArc(new Vector2(x + s, y + tr), tr, tr, 0f, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.AddLine(x + s, y + s - br);
-        if (br > 0f) pb.AddArc(new Vector2(x + s - br, y + s), br, br, 0f, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.AddLine(x + bl, y + s);
-        if (bl > 0f) pb.AddArc(new Vector2(x, y + s - bl), bl, bl, 0f, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.AddLine(x, y + tl);
-        if (tl > 0f) pb.AddArc(new Vector2(x + tl, y), tl, tl, 0f, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
-        pb.EndFigure(CanvasFigureLoop.Closed);
-        return CanvasGeometry.CreatePath(pb);
-    }
-
-    private void DrawMine(CanvasDrawingSession ds, Palette pal, float px, float py, float alpha = 1f, float scale = 1f) =>
-        ds.FillCircle(px + _cs / 2f, py + _cs / 2f, _cs * 0.22f * scale, Alpha(pal.Mine, alpha));
-
-    /// <summary>The mine you stepped on: critical tint fades in while the tile swells and settles.</summary>
-    private void DrawHitMine(CanvasDrawingSession ds, Palette pal,
-        float px, float py, float ix, float iy, float size, float radius, float pulse)
-    {
-        var old = ds.Transform;
-        float s = 1f + 0.18f * MathF.Sin(MathF.PI * pulse);
-        if (MathF.Abs(s - 1f) > 0.001f)
-            ds.Transform = Matrix3x2.CreateScale(s, new Vector2(px + _cs / 2f, py + _cs / 2f)) * old;
-        var fill = Mix(pal.Revealed, pal.Critical, Ease(pulse * 4f));
-        ds.FillRoundedRectangle(ix, iy, size, size, radius, radius, fill);
-        DrawMine(ds, pal, px, py);
-        ds.Transform = old;
-    }
-
-    private static void DrawTextScaled(CanvasDrawingSession ds, string text,
-        Windows.Foundation.Rect cell, Color color, CanvasTextFormat fmt, float scale)
-    {
-        if (MathF.Abs(scale - 1f) < 0.001f)
-        {
-            ds.DrawText(text, cell, color, fmt);
-            return;
-        }
-        var old = ds.Transform;
-        var center = new Vector2((float)(cell.X + cell.Width / 2), (float)(cell.Y + cell.Height / 2));
-        ds.Transform = Matrix3x2.CreateScale(scale, center) * old;
-        ds.DrawText(text, cell, color, fmt);
-        ds.Transform = old;
     }
 
     // ---------------- Pointer input ----------------
