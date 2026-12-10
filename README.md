@@ -8,7 +8,7 @@ This is a learning project, and the code is written to be readable.
 
 Go to the **Releases** page of this repository, download the latest `WinSweep-win-x64.zip`, extract it anywhere, and run `WinSweep.exe`. There is no installer.
 
-- Windows 10 (version 1809) or newer, 64-bit. Windows 11 is the intended target; the Mica backdrop only appears there.
+- Windows 11, 64-bit, is the intended target. Windows 10 (version 1809 or newer) should also run it but hasn't been tested there, and the Mica backdrop only appears on Windows 11.
 - The app is not code-signed, so Windows SmartScreen may warn you the first time. Choose **More info**, then **Run anyway**.
 - The extracted folder is large because it bundles the .NET runtime and the Windows App SDK, so nothing else needs to be installed.
 
