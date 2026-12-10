@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
@@ -29,6 +30,13 @@ public sealed class BoardView : UserControl
     private const double WinBaseMs = 220, WinPerCellMs = 22, WinMaxDelayMs = 700, WinDurMs = 280;
     private const double LossBaseMs = 300, LossPerCellMs = 18, LossMaxDelayMs = 500, LossDurMs = 220, PulseMs = 500;
 
+    // ---- Pan inertia (speeds are screen pixels per millisecond) ----
+    private const float InertiaTauMs = 260f;        // bigger = glides further
+    private const float InertiaStartSpeed = 0.15f;  // slower releases just stop
+    private const float InertiaStopSpeed = 0.02f;
+    private const float InertiaMaxSpeed = 6f;
+    private const double InertiaFlickWindowMs = 70; // must still be moving this recently when released
+
     private readonly CanvasControl _canvas = new();
     private readonly Grid _root = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private GameViewModel? _vm;
@@ -45,6 +53,11 @@ public sealed class BoardView : UserControl
     private Vector2 _downPos, _lastPos;
     private bool _moved, _spaceHeld, _spaceUsed;
     private Coord? _hover;
+
+    // Pan inertia state
+    private Vector2 _vel, _velPos;
+    private double _lastMoveT, _lastFrameT;
+    private bool _inertia;
 
     // Animation state. Only cells that are animating have entries, so cost scales with
     // what is moving, not with board size.
@@ -73,8 +86,8 @@ public sealed class BoardView : UserControl
         _root.PointerPressed += OnPressed;
         _root.PointerMoved += OnMoved;
         _root.PointerReleased += OnReleased;
-        _root.PointerCanceled += (_, _) => _gesture = Gesture.None;
-        _root.PointerCaptureLost += (_, _) => _gesture = Gesture.None;
+        _root.PointerCanceled += (_, _) => CancelGesture();
+        _root.PointerCaptureLost += (_, _) => CancelGesture();
         _root.PointerExited += (_, _) => { _hover = null; _canvas.Invalidate(); };
         _root.PointerWheelChanged += OnWheel;
         KeyDown += OnKeyDown;
@@ -93,6 +106,12 @@ public sealed class BoardView : UserControl
         _canvas.Invalidate();
     }
 
+    private void CancelGesture()
+    {
+        _gesture = Gesture.None;
+        _canvas.Invalidate();   // clears any press preview
+    }
+
     // ---------------- Animation control ----------------
 
     /// <summary>Returns true if the board object changed (new game or resume), in which case all animation state is reset.</summary>
@@ -105,6 +124,8 @@ public sealed class BoardView : UserControl
         _flags.Clear();
         _endKind = EndKind.None;
         _endEnd = double.NegativeInfinity;
+        _inertia = false;
+        _vel = default;
         return true;
     }
 
@@ -167,7 +188,7 @@ public sealed class BoardView : UserControl
             : now + Math.Max(PulseMs, LossBaseMs + LossMaxDelayMs + LossDurMs);
     }
 
-    private bool IsAnimating(double now) => _reveals.Count > 0 || _flags.Count > 0 || now < _endEnd;
+    private bool IsAnimating(double now) => _reveals.Count > 0 || _flags.Count > 0 || now < _endEnd || _inertia;
 
     private void EnsureLoop()
     {
@@ -189,8 +210,46 @@ public sealed class BoardView : UserControl
         double now = Now;
         foreach (var (k, st) in _reveals) if (now >= st + RevealMs) _reveals.Remove(k);
         foreach (var (k, st) in _flags) if (now >= st + FlagMs) _flags.Remove(k);
+        if (_inertia) StepInertia(now);
         _canvas.Invalidate();                 // the last invalidate draws the settled final frame
         if (!IsAnimating(now)) StopLoop();
+    }
+
+    // ---------------- Pan inertia ----------------
+
+    private void StartInertia()
+    {
+        if (!_ui.AnimationsEnabled) return;
+        if (Now - _lastMoveT > InertiaFlickWindowMs) return;   // the pointer had already stopped
+        float speed = _vel.Length();
+        if (speed < InertiaStartSpeed) return;
+        if (speed > InertiaMaxSpeed) _vel *= InertiaMaxSpeed / speed;
+        _inertia = true;
+        _lastFrameT = Now;
+        EnsureLoop();
+    }
+
+    private void StopInertia()
+    {
+        _inertia = false;
+        _vel = default;
+    }
+
+    private void StepInertia(double now)
+    {
+        float dt = (float)Math.Clamp(now - _lastFrameT, 0.0, 50.0);
+        _lastFrameT = now;
+
+        _origin -= _vel * dt / _cs;
+        var expected = _origin;
+        ClampOrigin();
+        if (_origin.X != expected.X) _vel.X = 0f;   // hit an edge: stop sliding that way
+        if (_origin.Y != expected.Y) _vel.Y = 0f;
+
+        _vel *= MathF.Exp(-dt / InertiaTauMs);       // damping
+        _hover = CellAt(_lastPos);                   // the pointer is still, but the board moves under it
+
+        if (_vel.Length() < InertiaStopSpeed) StopInertia();
     }
 
     // ---------------- Animation maths ----------------
@@ -331,6 +390,28 @@ public sealed class BoardView : UserControl
             ? (float)Math.Clamp((now - _endStart) / PulseMs, 0.0, 1.0)
             : 1f;
 
+        // Press preview: while left/middle is held (and not dragged), show what the click will touch.
+        //  - on a revealed number: its hidden neighbours look pressed (the chord preview)
+        //  - on a hidden cell: that cell looks pressed (not in flag mode, where a click flags)
+        bool hasPress = false, chordPress = false;
+        int pressX = 0, pressY = 0;
+        if (!over && !_moved && (_gesture == Gesture.Left || _gesture == Gesture.Middle) && _hover is { } hv
+            && (fixedBoard is null || (hv.X >= 0 && hv.Y >= 0 && hv.X < fixedBoard.Width && hv.Y < fixedBoard.Height)))
+        {
+            var hs = board.GetState(hv);
+            if (hs == CellState.Revealed && board.AdjacentMines(hv) > 0)
+            { hasPress = true; chordPress = true; pressX = hv.X; pressY = hv.Y; }
+            else if (hs == CellState.Hidden && _gesture == Gesture.Left && !_vm.IsFlagMode)
+            { hasPress = true; pressX = hv.X; pressY = hv.Y; }
+        }
+
+        bool IsFlag(int nx, int ny)
+        {
+            if (fixedBoard is not null && (nx < 0 || ny < 0 || nx >= fixedBoard.Width || ny >= fixedBoard.Height))
+                return false;
+            return board.GetState(new Coord(nx, ny)) == CellState.Flagged;
+        }
+
         float half = MathF.Max(1f, _cs * 0.06f) / 2f;
         float size = _cs - half * 2f;
         float radius = MathF.Min(4f, _cs * 0.15f);
@@ -347,6 +428,7 @@ public sealed class BoardView : UserControl
                 switch (board.GetState(c))
                 {
                     case CellState.Revealed:
+                    {
                         if (hit == c)
                         {
                             DrawHitMine(ds, pal, px, py, ix, iy, size, radius, pulse);
@@ -378,9 +460,25 @@ public sealed class BoardView : UserControl
                         if (n > 0 && e > 0f && _cs >= 14f)
                             ds.DrawText(n.ToString(), cell, Alpha(pal.Numbers[n], e), numFmt);
                         break;
+                    }
 
                     case CellState.Flagged:
-                        DrawRaisedTile(ds, pal, ix, iy, size, radius, pal.Hidden);
+                    {
+                        // Flags that touch another flag square off the corners facing it,
+                        // so a cluster reads as one group.
+                        bool fl = IsFlag(x - 1, y), fr = IsFlag(x + 1, y);
+                        bool fu = IsFlag(x, y - 1), fd = IsFlag(x, y + 1);
+                        if (!(fl || fr || fu || fd))
+                        {
+                            DrawRaisedTile(ds, pal, ix, iy, size, radius, pal.Hidden);
+                        }
+                        else
+                        {
+                            DrawRaisedTileCorners(ds, pal, ix, iy, size,
+                                (fl || fu) ? 0f : radius, (fr || fu) ? 0f : radius,
+                                (fr || fd) ? 0f : radius, (fl || fd) ? 0f : radius, pal.Hidden);
+                        }
+
                         bool wrong = status == GameStatus.Lost && !board.IsMine(c);
                         var flagColor = wrong ? pal.Critical : pal.Accent;
                         float fs = 1f, fa = 1f;
@@ -388,39 +486,45 @@ public sealed class BoardView : UserControl
                             Spring((float)((now - fst) / FlagMs), out fs, out fa);
                         DrawTextScaled(ds, FlagGlyph, cell, Alpha(flagColor, fa), iconFmt, fs);
                         break;
+                    }
 
                     default: // Hidden
+                    {
+                        bool hot = !over && _hover == c;
+                        bool isMine = over && board.IsMine(c);   // IsMine is only meaningful once mines exist
+                        var fill = hot ? pal.Hover : pal.Hidden;
+
+                        bool pressed = hasPress &&
+                            (chordPress ? (Math.Abs(x - pressX) <= 1 && Math.Abs(y - pressY) <= 1)
+                                        : (x == pressX && y == pressY));
+                        if (pressed) fill = Mix(pal.Hidden, pal.Revealed, 0.6f);
+
+                        float wp = 0f;
+                        if (status == GameStatus.Won && isMine)
                         {
-                            bool hot = !over && _hover == c;
-                            bool isMine = over && board.IsMine(c);   // IsMine is only meaningful once mines exist
-                            var fill = hot ? pal.Hover : pal.Hidden;
-
-                            float wp = 0f;
-                            if (status == GameStatus.Won && isMine)
-                            {
-                                wp = EndT(c, now, WinBaseMs, WinPerCellMs, WinMaxDelayMs, WinDurMs);
-                                if (wp > 0f)
-                                    fill = Mix(pal.Hidden, pal.Accent, 0.12f * wp + 0.30f * MathF.Sin(MathF.PI * wp));
-                            }
-
-                            DrawRaisedTile(ds, pal, ix, iy, size, radius, fill);
-
-                            if (status == GameStatus.Lost && isMine)
-                            {
-                                float p = EndT(c, now, LossBaseMs, LossPerCellMs, LossMaxDelayMs, LossDurMs);
-                                if (p > 0f)
-                                {
-                                    float k = Ease(p);
-                                    DrawMine(ds, pal, px, py, k, 0.6f + 0.4f * k);
-                                }
-                            }
-                            else if (wp > 0f)
-                            {
-                                Spring(wp, out float ws, out float wa);
-                                DrawTextScaled(ds, FlagGlyph, cell, Alpha(pal.Accent, wa), iconFmt, ws);
-                            }
-                            break;
+                            wp = EndT(c, now, WinBaseMs, WinPerCellMs, WinMaxDelayMs, WinDurMs);
+                            if (wp > 0f)
+                                fill = Mix(pal.Hidden, pal.Accent, 0.12f * wp + 0.30f * MathF.Sin(MathF.PI * wp));
                         }
+
+                        DrawRaisedTile(ds, pal, ix, iy, size, radius, fill);
+
+                        if (status == GameStatus.Lost && isMine)
+                        {
+                            float p = EndT(c, now, LossBaseMs, LossPerCellMs, LossMaxDelayMs, LossDurMs);
+                            if (p > 0f)
+                            {
+                                float k = Ease(p);
+                                DrawMine(ds, pal, px, py, k, 0.6f + 0.4f * k);
+                            }
+                        }
+                        else if (wp > 0f)
+                        {
+                            Spring(wp, out float ws, out float wa);
+                            DrawTextScaled(ds, FlagGlyph, cell, Alpha(pal.Accent, wa), iconFmt, ws);
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -439,6 +543,35 @@ public sealed class BoardView : UserControl
     {
         ds.FillRoundedRectangle(x, y, size, size, radius, radius, fill);
         ds.DrawRoundedRectangle(x + 0.5f, y + 0.5f, size - 1f, size - 1f, radius, radius, pal.Stroke, 1f);
+    }
+
+    /// <summary>Raised tile with an independent radius per corner (used to merge flag clusters).</summary>
+    private static void DrawRaisedTileCorners(CanvasDrawingSession ds, Palette pal,
+        float x, float y, float size, float tl, float tr, float br, float bl, Color fill)
+    {
+        using (var body = TilePath(ds, x, y, size, tl, tr, br, bl))
+            ds.FillGeometry(body, fill);
+        using (var edge = TilePath(ds, x + 0.5f, y + 0.5f, size - 1f,
+                   MathF.Max(0f, tl - 0.5f), MathF.Max(0f, tr - 0.5f),
+                   MathF.Max(0f, br - 0.5f), MathF.Max(0f, bl - 0.5f)))
+            ds.DrawGeometry(edge, pal.Stroke, 1f);
+    }
+
+    private static CanvasGeometry TilePath(ICanvasResourceCreator rc, float x, float y, float s,
+        float tl, float tr, float br, float bl)
+    {
+        var pb = new CanvasPathBuilder(rc);
+        pb.BeginFigure(x + tl, y);
+        pb.AddLine(x + s - tr, y);
+        if (tr > 0f) pb.AddArc(new Vector2(x + s, y + tr), tr, tr, 0f, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
+        pb.AddLine(x + s, y + s - br);
+        if (br > 0f) pb.AddArc(new Vector2(x + s - br, y + s), br, br, 0f, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
+        pb.AddLine(x + bl, y + s);
+        if (bl > 0f) pb.AddArc(new Vector2(x, y + s - bl), bl, bl, 0f, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
+        pb.AddLine(x, y + tl);
+        if (tl > 0f) pb.AddArc(new Vector2(x + tl, y), tl, tl, 0f, CanvasSweepDirection.Clockwise, CanvasArcSize.Small);
+        pb.EndFigure(CanvasFigureLoop.Closed);
+        return CanvasGeometry.CreatePath(pb);
     }
 
     private void DrawMine(CanvasDrawingSession ds, Palette pal, float px, float py, float alpha = 1f, float scale = 1f) =>
@@ -477,23 +610,28 @@ public sealed class BoardView : UserControl
 
     private void OnPressed(object sender, PointerRoutedEventArgs e)
     {
+        StopInertia();   // grabbing the board stops a glide
         if (_gesture != Gesture.None) return;
         var pt = e.GetCurrentPoint(_root);
         Focus(FocusState.Pointer);
 
         _gesture = pt.Properties.PointerUpdateKind switch
         {
-            PointerUpdateKind.LeftButtonPressed => _spaceHeld ? Gesture.SpacePan : Gesture.Left,
-            PointerUpdateKind.RightButtonPressed => Gesture.Right,
+            PointerUpdateKind.LeftButtonPressed   => _spaceHeld ? Gesture.SpacePan : Gesture.Left,
+            PointerUpdateKind.RightButtonPressed  => Gesture.Right,
             PointerUpdateKind.MiddleButtonPressed => Gesture.Middle,
             _ => Gesture.None,
         };
         if (_gesture == Gesture.None) return;
         if (_gesture == Gesture.SpacePan) _spaceUsed = true; // so releasing Space won't also flag
 
-        _downPos = _lastPos = ToVec(pt.Position);
+        _downPos = _lastPos = _velPos = ToVec(pt.Position);
+        _lastMoveT = Now;
+        _vel = default;
         _moved = false;
+        _hover = CellAt(_downPos);
         _root.CapturePointer(e.Pointer);
+        _canvas.Invalidate();   // show the press preview
         e.Handled = true;
     }
 
@@ -504,13 +642,27 @@ public sealed class BoardView : UserControl
         if (_hover != cell) { _hover = cell; _canvas.Invalidate(); }
 
         if (_gesture == Gesture.None) return;
-        if (!_moved && Vector2.Distance(p, _downPos) > DragThreshold) _moved = true;
+        if (!_moved && Vector2.Distance(p, _downPos) > DragThreshold)
+        {
+            _moved = true;
+            _canvas.Invalidate();   // a drag cancels the press preview
+        }
 
         if (_moved && _gesture is Gesture.Right or Gesture.SpacePan)
         {
             _origin -= (p - _lastPos) / _cs;
             ClampOrigin();
             _canvas.Invalidate();
+
+            // Track a smoothed release velocity for inertia.
+            double t = Now;
+            float dtm = (float)(t - _lastMoveT);
+            if (dtm >= 4f)
+            {
+                _vel = Vector2.Lerp(_vel, (p - _velPos) / dtm, 0.35f);
+                _velPos = p;
+                _lastMoveT = t;
+            }
         }
         _lastPos = p;
     }
@@ -523,6 +675,9 @@ public sealed class BoardView : UserControl
         var cell = CellAt(ToVec(e.GetCurrentPoint(_root).Position));
         _gesture = Gesture.None;
         _root.ReleasePointerCapture(e.Pointer);
+
+        if (moved && g is Gesture.Right or Gesture.SpacePan) StartInertia();
+        _canvas.Invalidate();   // clears the press preview
         if (moved || _vm is null) return; // a drag never clicks
 
         _pending = cell;
@@ -530,9 +685,9 @@ public sealed class BoardView : UserControl
         {
             switch (g)
             {
-                case Gesture.Left: _vm.Primary(cell); break;
-                case Gesture.Right: _vm.Flag(cell); break;
-                case Gesture.Middle: _vm.Chord(cell); break;
+                case Gesture.Left:   _vm.Primary(cell); break;
+                case Gesture.Right:  _vm.Flag(cell);    break;
+                case Gesture.Middle: _vm.Chord(cell);   break;
             }
         }
         finally { _pending = null; }
@@ -540,6 +695,7 @@ public sealed class BoardView : UserControl
 
     private void OnWheel(object sender, PointerRoutedEventArgs e)
     {
+        StopInertia();
         var pt = e.GetCurrentPoint(_root);
         var p = ToVec(pt.Position);
         float newCs = Math.Clamp(_cs * MathF.Pow(1.1f, pt.Properties.MouseWheelDelta / 120f), MinCell, MaxCell);
