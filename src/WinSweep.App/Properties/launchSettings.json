@@ -1,9 +1,6 @@
 {
   "profiles": {
-    "WinSweep.App (Package)": {
-      "commandName": "MsixPackage"
-    },
-    "WinSweep.App (Unpackaged)": {
+    "WinSweep": {
       "commandName": "Project"
     }
   }

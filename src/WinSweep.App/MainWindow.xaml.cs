@@ -15,11 +15,13 @@ namespace WinSweep.App
         public MainWindow()
         {
             InitializeComponent();
-
             ExtendsContentIntoTitleBar = true;
             SetTitleBar(AppTitleBar);
 
-            AppWindow.SetIcon("Assets/AppIcon.ico");
+            // Full path, so it doesn't depend on the current working directory.
+            string icon = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+            if (System.IO.File.Exists(icon))
+                AppWindow.SetIcon(icon);
 
             // Navigate the root frame to the main page on startup.
             RootFrame.Navigate(typeof(MainPage));
