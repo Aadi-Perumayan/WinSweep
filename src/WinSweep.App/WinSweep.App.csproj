@@ -62,4 +62,15 @@
     <!-- Trimming can strip code reached only by reflection (XAML bindings, JSON save), so it stays off -->
     <PublishTrimmed>False</PublishTrimmed>
   </PropertyGroup>
+
+  <!--
+    The compiled XAML resources (WinSweep.pri) are built into the output folder but
+    skipped by publish for unpackaged apps. Without it the exe exits silently at startup.
+    This copies it into the publish folder after every publish.
+  -->
+  <Target Name="CopyPriToPublish" AfterTargets="Publish">
+    <Copy SourceFiles="$(OutDir)$(AssemblyName).pri"
+          DestinationFolder="$(PublishDir)"
+          Condition="Exists('$(OutDir)$(AssemblyName).pri')" />
+  </Target>
 </Project>
