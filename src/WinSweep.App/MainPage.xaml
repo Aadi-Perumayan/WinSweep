@@ -61,9 +61,9 @@
                     </Flyout>
                 </FlyoutBase.AttachedFlyout>
 
-                <!-- Back plate -->
+                <!-- Back plate: acrylic (frosted, tinted) with a hairline edge -->
                 <Border CornerRadius="8" BorderThickness="1"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" />
 
                 <!-- Golden flash used by the win animation -->

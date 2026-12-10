@@ -19,10 +19,20 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TitleBar x:Name="AppTitleBar" Title="WinSweep">
+        <!-- Title is left empty on purpose: the wordmark below replaces the plain title text.
+             The Window's own Title (above) is still "WinSweep" for the taskbar and Alt+Tab. -->
+        <TitleBar x:Name="AppTitleBar" Title="">
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="Assets/AppIcon.ico" />
             </TitleBar.IconSource>
+            <TitleBar.Content>
+                <TextBlock VerticalAlignment="Center"
+                           FontFamily="Segoe UI Variable Display" FontSize="13"
+                           AutomationProperties.Name="WinSweep">
+                    <Run Text="Win" FontWeight="Normal" /><Run Text="Sweep" FontWeight="Bold"
+                         Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                </TextBlock>
+            </TitleBar.Content>
         </TitleBar>
 
         <!--
