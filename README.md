@@ -1,8 +1,12 @@
-    # WinSweep
+# WinSweep
 
 A native Windows 11 Minesweeper, built with WinUI 3 and C#. Fluent look, Mica backdrop, a floating HUD pill, smooth zoom and pan, and everything playable from either the mouse or the keyboard.
 
 This is a learning project, and the code is written to be readable.
+
+| Light | Dark |
+| --- | --- |
+| ![WinSweep in the Light theme](docs/screenshots/light.png) | ![WinSweep in the Dark theme](docs/screenshots/dark.png) |
 
 ## Download
 
@@ -87,6 +91,7 @@ src/
   WinSweep.Core        Pure C# game engine (boards, rules, scoreboard). No UI.
   WinSweep.ViewModels  MVVM layer using CommunityToolkit.Mvvm, plus save/load.
   WinSweep.App         WinUI 3 app: Win2D board renderer, skins, animations, pages.
+  WinSweep.Launcher    Tiny launcher that sits at the top of the release zip.
 tests/
   WinSweep.Core.Tests  xUnit tests for the engine and scoreboard.
 ```
