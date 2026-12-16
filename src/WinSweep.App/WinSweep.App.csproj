@@ -15,7 +15,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
-    <!-- Unpackaged, self-contained: a plain folder with WinSweep.exe, no MSIX, no installer -->
     <WindowsPackageType>None</WindowsPackageType>
     <EnableMsixTooling>false</EnableMsixTooling>
     <EnableWinAppRunSupport>false</EnableWinAppRunSupport>
@@ -33,7 +32,6 @@
     <Content Include="Assets\StoreLogo.png" />
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
 
-    <!-- The title bar loads this file at runtime, so it must be copied next to the exe -->
     <Content Include="Assets\AppIcon.ico"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
@@ -51,19 +49,11 @@
     <ProjectReference Include="..\WinSweep.ViewModels\WinSweep.ViewModels.csproj" />
   </ItemGroup>
 
-  <!-- Publish Properties -->
   <PropertyGroup>
-    <PublishReadyToRun Condition="'$(Configuration)' == 'Debug'">False</PublishReadyToRun>
-    <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
-    <!-- Trimming can strip code reached only by reflection (XAML bindings, JSON save), so it stays off -->
+    <PublishReadyToRun>False</PublishReadyToRun>
     <PublishTrimmed>False</PublishTrimmed>
   </PropertyGroup>
 
-  <!--
-    The compiled XAML resources (WinSweep.pri) are built into the output folder but
-    skipped by publish for unpackaged apps. Without it the exe exits silently at startup.
-    This copies it into the publish folder after every publish.
-  -->
   <Target Name="CopyPriToPublish" AfterTargets="Publish">
     <Copy SourceFiles="$(OutDir)$(AssemblyName).pri"
           DestinationFolder="$(PublishDir)"
